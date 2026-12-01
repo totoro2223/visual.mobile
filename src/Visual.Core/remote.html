@@ -733,6 +733,9 @@ function layersEd(i) {
     layerAdd = Math.min(layerAdd, S.Shaders.length - 1);
     add(el('div', { class: 'row' }, selEl(S.Shaders, layerAdd, j => layerAdd = j),
       btn('Agregar capa', () => post({ op: 'layerAdd', scene: i, shader: S.Shaders[layerAdd] }))));
+    if (S.Shaders.includes('video.fs')) // video.fs with no video copies what is below: its effects apply again to the whole scene
+      add(el('div', { class: 'row' }, btn('Agregar capa vacía', () => post({ op: 'layerAdd', scene: i, shader: 'video.fs' }))),
+        hint('Capa vacía: copia la escena tal cual, así sus efectos (rotación, zoom, saturación...) se vuelven a aplicar sobre todo.'));
   }
   L.forEach((l, k) => {
     const base = { scene: i, layer: k }, kp = `L${k}`, set = v => post({ op: 'layerSet', ...base, ...v });

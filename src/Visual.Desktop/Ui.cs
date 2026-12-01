@@ -460,6 +460,17 @@ sealed partial class App
                 nl.EnsureEffects();
                 scene.Layers.Add(nl);
             }
+            if (shaderFiles.Contains(Layer.Empty))
+            {
+                ImGui.SameLine();
+                if (ImGui.Button("Agregar capa vacía"))
+                {
+                    var nl = new Layer { Shader = Layer.Empty };
+                    nl.EnsureEffects();
+                    scene.Layers.Add(nl);
+                }
+                if (ImGui.IsItemHovered()) ImGui.SetTooltip("Copia lo que hay debajo: sus efectos (rotación, zoom, saturación...) se aplican de nuevo a toda la escena");
+            }
         }
         EndSection();
     }

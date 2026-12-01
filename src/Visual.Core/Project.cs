@@ -37,6 +37,8 @@ public sealed class Layer : Picture
         "Diferencia", "Exclusión", "Aclarar", "Oscurecer", "Sobreexponer", "Subexponer", "Tono", "Color", "Luminosidad"];
     /// <summary>The ISF input a filter layer reads what is below from (unless a video is set on it).</summary>
     public const string Below = "inputImage";
+    /// <summary>"Empty" layer: video.fs with no video copies what is below, so its effects apply again to the whole scene.</summary>
+    public const string Empty = "video.fs";
 
     public BlendMode Blend { get; set; }
     /// <summary>Hidden: draws nothing but keeps its settings.</summary>
