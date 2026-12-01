@@ -282,6 +282,34 @@ public static class SelfCheck
         rm.Update(m, b, 0.1f, 3);
         Check(!rm.Active && rm.Upcoming(m) == -1, "autostrobe: sin configuraciones activas no dispara");
 
+        // the STROBE button: each press takes the next one and keeps it while held; no bursts meanwhile
+        var h = new AutoStrobe { Enabled = true, Probability = 100, Cooldown = 0, Threshold = 0.5f, Configs = [new(), new(), new()] };
+        var rh = new AutoStrobeRunner(new Random(1));
+        int Press()
+        {
+            b.Raw[0] = 0; rh.Update(h, b, 0.1f, 3, held: true);
+            b.Raw[0] = 0.9f; rh.Update(h, b, 0.1f, 3, held: true);
+            int k = !rh.Active && rh.Flash(h) == h.Configs[rh.Current] ? rh.Current : -9;
+            b.Raw[0] = 0; rh.Update(h, b, 0.1f, 3);
+            return k;
+        }
+        Check(string.Join(",", Enumerable.Range(0, 4).Select(_ => Press())) == "0,1,2,0", "autostrobe: cada toque del botón pasa a la siguiente");
+        h.Shuffle = true;
+        var taps = Enumerable.Range(0, 30).Select(_ => Press()).ToList();
+        Check(taps.Zip(taps.Skip(1)).All(z => z.First != z.Second) && taps.Distinct().Count() == 3, "autostrobe: botón al azar sin repetir");
+        b.Raw[0] = 0.9f; rh.Update(h, b, 0.1f, 3);
+        Check(rh.Active && rh.LastHit == "disparó" && rh.Level == 0.9f, "autostrobe: medidor");
+        var split = new Scene();
+        split.EnsureEffects();
+        split.Effects["rgbSplit"].Value = [0.1f];
+        split.Effects["rgbAngle"].Value = [90];
+        Check(EffectDefs.Group("rgbAngle") == EffectDefs.Group("rgbSplit") && EffectDefs.ActiveLabels(split.Effects).SequenceEqual(["Separación RGB"]),
+            "efectos: separación RGB, una sola etiqueta");
+        var g = new AudioBands();
+        g.Raw[0] = 0.8f; g.Record(0.03f);
+        g.Raw[0] = 0.2f; g.Norm[0] = 0.5f; g.Record(0.03f);
+        Check(g.History[0][^1] == 0.8f && g.History[AudioBands.Count][^1] == 0.5f && g.History[0][^2] == 0, "audio: historial guarda el pico de cada tramo");
+
         // projects saved with one configuration; save / load keeps the list
         var op = ProjectStore.Parse("""{"Name":"v","Scenes":[],"AutoStrobe":{"Enabled":true,"Rate":2.5,"Rhythm":"Beat","NextScene":true,"Mode":3}}""").AutoStrobe;
         Check(op.Enabled && op.Configs.Count == 1 && op.Configs[0] is { Rate: 2.5f, Rhythm: StrobeRhythm.Beat, NextScene: true, Mode: 3 } && op.Old == null,
@@ -397,10 +425,38 @@ public static class SelfCheck
         Check(pl.Project.Scenes[0].Quality == 0.25f, "remoto: calidad propia de la escena (mínimo 25 %)");
         Remote.Apply(Cmd("""{"op":"quality","scene":0,"value":0}"""), pl, []);
         Check(pl.Project.Scenes[0].Quality == 0, "remoto: calidad vuelve a la global");
+        Remote.Apply(Cmd("""{"op":"autodj","value":{"Bars":8,"IgnoreLevel":true}}"""), pl, []);
+        Check(pl.Project.AutoDj.IgnoreLevel, "remoto: auto dj ignora la intensidad");
+        // ignoring the intensity, every scene gets its turn even with the levels all different
+        var all = new Project { Scenes = [new() { Shader = "a", Intensity = 1 }, new() { Shader = "b", Intensity = 2 }, new() { Shader = "c", Intensity = 3 }] };
+        var allPl = new Player();
+        allPl.Start(all);
+        var tapped = new MusicMeter();
+        tapped.SetTempo(120, 0);
+        tapped.Lock();
+        var rot = new AutoDjRunner(new Random(1));
+        var every = new AutoDj { Bars = 1, Drops = false, IgnoreLevel = true };
+        var seen = new List<int>();
+        var heard = new AudioBands();
+        heard.Mix[0] = 0.5f;
+        for (int n = 0; n < 1400; n++)
+        {
+            tapped.Update(heard, 0, 0.01f);
+            rot.Update(every, allPl, tapped, 0.01f);
+            if (seen.Count == 0 || seen[^1] != allPl.Current) seen.Add(allPl.Current);
+        }
+        Check(string.Join("", seen).StartsWith("012012"), "auto dj: sin intensidad rota por todas las escenas (" + string.Join("", seen) + ")");
         var rdj = new AutoDjRunner(new Random(3));
         pl.Project.AutoDj.BarsMax = 32;
         Check(Enumerable.Range(0, 50).All(_ => { rdj.Update(pl.Project.AutoDj, pl, new MusicMeter(), 0.01f); return rdj.Target(pl.Project.AutoDj) is >= 8 and <= 32; }),
             "auto dj: duración al azar dentro del rango");
+        int scenesBefore = pl.Project.Scenes.Count;
+        Remote.Apply(Cmd("""{"op":"sceneDup","scene":0}"""), pl, []);
+        Remote.Apply(Cmd("""{"op":"sceneDup","scene":99}"""), pl, []);
+        var (src, dup) = (pl.Project.Scenes[0], pl.Project.Scenes[^1]);
+        Check(pl.Project.Scenes.Count == scenesBefore + 1 && dup != src && dup.Shader == src.Shader && dup.Effects.Count == src.Effects.Count
+            && dup.Effects.All(e => e.Value != src.Effects[e.Key]), "remoto: duplicar escena copia al final del orden");
+        pl.Project.Scenes.Remove(dup);
         Remote.Apply(Cmd("""{"op":"intensity","scene":0,"value":3}"""), pl, []);
         Check(pl.Project.Scenes[0].Intensity == 3, "remoto: intensidad de la escena");
         pl.Project.EnsureEffects();
@@ -709,6 +765,8 @@ public static class SelfCheck
 
         s.Play(5, (_, _) => 0, () => dj.Update(p.AutoDj, pl, m, dt));
         Check(!dj.Active && !pl.AutoDriving, "auto dj: en silencio vuelven las duraciones");
+        Check(dj.Graph[AutoDjRunner.GCut].Contains(AutoDjRunner.CutDrop) && dj.Graph[AutoDjRunner.GEnergy].Max() > 0
+            && dj.Graph.All(g => g.Length == AutoDjRunner.GraphLength), "auto dj: el gráfico marca el corte del drop");
         p.AutoDj.Enabled = false;
         Check(dj.Status(p.AutoDj, p) == "Apagado", "auto dj: apagado");
 

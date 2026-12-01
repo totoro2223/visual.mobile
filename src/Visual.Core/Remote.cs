@@ -319,11 +319,13 @@ public static class Remote
             Canvas = scene?.Canvas,
             Quality = scene?.Quality ?? 0,
             p.AutoStrobe,
-            AutoPlaying = auto?.Active == true ? auto.Current : -1,
+            AutoPlaying = auto != null && (auto.Active || auto.Held) ? auto.Current : -1,
+            Meter = auto == null ? null : new { auto.Level, auto.Active, auto.Held, auto.Blocked, auto.CooldownLeft, auto.LastHit, Next = auto.Upcoming(p.AutoStrobe) },
             Bands = audio.Bands.Raw,
+            audio.Bands.History,
             Music = new { audio.Music.Energy, audio.Music.Bpm, audio.Music.Confidence, audio.Music.Locked, audio.Music.Silence, audio.Music.BarPhase },
             p.AutoDj,
-            Dj = dj == null ? null : new { dj.Active, dj.Bar, Target = dj.Target(p.AutoDj), Status = dj.Status(p.AutoDj, p), dj.LastChange },
+            Dj = dj == null ? null : new { dj.Active, dj.Bar, Target = dj.Target(p.AutoDj), Status = dj.Status(p.AutoDj, p), dj.LastChange, dj.Graph },
             MaxHz = maxHz,
             Strobe = strobe,
             Device = device, // host-only settings (Android: audio source, quality); null on PC
@@ -417,7 +419,7 @@ public static class Remote
             case "autodj":
                 if (c["value"].Deserialize<AutoDj>(Json) is { } dj) p.AutoDj = new AutoDj
                     {
-                        Enabled = dj.Enabled, Bars = Math.Clamp(dj.Bars, 1, 64), Drops = dj.Drops, RandomBars = dj.RandomBars,
+                        Enabled = dj.Enabled, Bars = Math.Clamp(dj.Bars, 1, 64), Drops = dj.Drops, RandomBars = dj.RandomBars, IgnoreLevel = dj.IgnoreLevel,
                         BarsMax = Math.Clamp(dj.BarsMax, Math.Clamp(dj.Bars, 1, 64), 64),
                         Sensitivity = float.IsFinite(dj.Sensitivity) ? Math.Clamp(dj.Sensitivity, 0, 1) : 0.5f,
                     };
@@ -456,6 +458,9 @@ public static class Remote
                 break;
             case "remove":
                 if (Int(c, "i") is var i && i >= 0 && i < p.Scenes.Count) pl.Remove(i);
+                break;
+            case "sceneDup": // the copy goes to the end of the order
+                if (SceneAt(p, Int(c, "scene")) is { } dups) p.Scenes.Add(dups.Clone());
                 break;
             case "flow": // the scene's "en el flujo" box
                 if (SceneAt(p, Int(c, "scene")) is { } flowScene) flowScene.Skip = c["on"]?.GetValue<bool>() == false;

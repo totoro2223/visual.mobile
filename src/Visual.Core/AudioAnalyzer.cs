@@ -11,6 +11,28 @@ public sealed class AudioBands
     public double Beats;
     public float Bpm;
     public float Get(Band b, bool autoGain) => autoGain ? Norm[(int)b] : Raw[(int)b];
+
+    // for the remote's graphs
+    public const int HistoryLength = 60;
+    const double Slot = 0.05;
+    /// <summary>The last HistoryLength * 50 ms of each band, oldest first, each the highest of its slot:
+    /// the Count bands of Raw, then those of Norm.</summary>
+    public readonly float[][] History = Enumerable.Range(0, 2 * Count).Select(_ => new float[HistoryLength]).ToArray();
+    readonly float[] slotMax = new float[2 * Count];
+    double slot;
+
+    public void Record(float dt)
+    {
+        for (int i = 0; i < slotMax.Length; i++) slotMax[i] = Math.Max(slotMax[i], i < Count ? Raw[i] : Norm[i - Count]);
+        if ((slot += dt) < Slot) return;
+        slot %= Slot;
+        for (int i = 0; i < slotMax.Length; i++)
+        {
+            Array.Copy(History[i], 1, History[i], 0, HistoryLength - 1);
+            History[i][^1] = MathF.Round(slotMax[i], 2); // short in the state's JSON
+            slotMax[i] = 0;
+        }
+    }
 }
 
 /// <summary>
@@ -161,6 +183,7 @@ public sealed class AudioAnalyzer
             Bands.Mix[b] += (v - Bands.Mix[b]) * (1 - MathF.Exp(-dt / (v > Bands.Mix[b] ? AttackTau : Math.Max(Release, AttackTau))));
         }
         Bands.Raw[4] = Bands.Norm[4] = noteSemis < 0 ? 0 : Math.Clamp(noteSemis / (12 * MathF.Log2(NoteHi / NoteLo)), 0, 1);
+        Bands.Record(dt);
         Music.Update(Bands, flux / 255, dt);
     }
 

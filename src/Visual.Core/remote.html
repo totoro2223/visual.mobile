@@ -38,6 +38,7 @@ button.sm.danger{background:#4a1c1c;border-color:#733;color:#fcc}
 .big{display:block;width:100%;padding:22px;margin:10px 0;font-size:22px;border-radius:12px;border:0;background:#2a2a2a;color:var(--fg)}
 #strobe{background:#5a1a1a;touch-action:none}
 #strobe.on{background:#fff;color:#000}
+.stm canvas{display:block;width:100%;height:80px;background:#111;border-radius:6px}.stm b,.stm small{display:block;margin-top:4px}
 button.hold{touch-action:none}
 button.hold.on{background:var(--acc);color:#000}
 .row{display:flex;align-items:center;gap:8px;margin:10px 0;flex-wrap:wrap}
@@ -319,7 +320,11 @@ const TRANS_V = ['Fade', 'Wipe', 'Circle', 'Blinds', 'Dissolve', 'Pixels', 'Zoom
 const BAR_V = [0, 0.5, 1, 2, 4], BAR_N = ['En segundos', '1/2 compás', '1 compás', '2 compases', '4 compases'];
 const SYNC_V = [16, 8, 4, 2, 1, 0.5, 0.25], SYNC_N = ['4 compases', '2 compases', '1 compás', '2 tiempos', '1 tiempo', '1/2 tiempo', '1/4 tiempo'];
 // band, intensity, gain, threshold, auto-gain of an audio modifier (also "Sumar audio")
-const audCtl = (m, amount, go) => [
+const audCtl = (m, amount, go, id) => [
+  audioGraph(id, () => ({ m, text: level => {
+    const th = m.Threshold ?? 0, out = clamp01((level - th) / (1 - Math.min(th, .99))) * (amount ? Math.abs(m.Amount) : 1);
+    return [`Salida: ${Math.round(out * 100)} %`, `${bandText(m)} · umbral ${th.toFixed(2)}` + (amount ? ` · intensidad ${m.Amount.toFixed(2)}` : '')];
+  } })),
   sel('Banda', BANDS, Math.max(0, BANDS_V.indexOf(m.Band)), i => { m.Band = BANDS_V[i]; go(); }),
   ...(amount ? [slider('Intensidad', m.Amount, -1, 1, x => { m.Amount = x; go(); })] : []),
   slider('Ganancia', m.Gain, 0.1, 10, x => { m.Gain = x; go(); }, true),
@@ -363,11 +368,11 @@ function paramEd(label, ps, min, max, labels, key, mk, opt = {}) {
       if (lin && /Steps|Random/.test(md.Ease || ''))
         box.append(slider(md.Ease === 'Steps' ? 'Pasos' : 'Valores por recorrido', md.Steps ?? 4, 2, 16, x => { md.Steps = Math.round(x); go(); }));
       if (aud) box.append(...(md.Kind === 'Audio' ? [] : [hint('Avanza más rápido cuanto más pasa la banda del umbral; debajo se queda quieto.')]),
-        ...audCtl(md, md.Kind === 'Audio', go));
+        ...audCtl(md, md.Kind === 'Audio', go, key + ':audio'));
       if (!ps.Extra) box.append(el('div', { class: 'row' }, btn('+ Sumar audio', () => {
         ps.Extra = { Kind: 'Audio', Band: 'Bass', Amount: 0.5, Gain: 1, Threshold: 0, AutoGain: false }; go(); draw(); })));
       else box.append(el('div', { class: 'row' }, el('label', { textContent: 'Sumar audio' }), btn('Quitar', () => { ps.Extra = null; go(); draw(); })),
-        ...audCtl(ps.Extra, true, go));
+        ...audCtl(ps.Extra, true, go, key + ':extra'));
       parts.push(box);
     }
     wrap.classList.toggle('open', open);
@@ -408,7 +413,8 @@ function renderLive() {
     b.oncontextmenu = e => e.preventDefault();
     return b;
   })), hint('Mientras los mantenés apretados: todo negro, imagen congelada o colores invertidos.'));
-  add(chk('Auto strobe', S.AutoStrobe.Enabled, b => { S.AutoStrobe.Enabled = b; edit('auto', { op: 'autostrobe', value: S.AutoStrobe }); }));
+  add(chk('Auto strobe', S.AutoStrobe.Enabled, b => { S.AutoStrobe.Enabled = b; edit('auto', { op: 'autostrobe', value: S.AutoStrobe }); }),
+    strobeGraph());
   card('audio', 'Audio', 'c-param');
   add(el('div', { id: 'bands' }));
   card('music', 'Música', 'c-param');
@@ -429,8 +435,10 @@ function renderLive() {
     ...(dj.RandomBars ? [sel('Máximo', BARS.map(n => n + ' compases'), Math.max(0, BARS.indexOf(dj.BarsMax)), j => { dj.BarsMax = Math.max(BARS[j], dj.Bars); goDj(); })] : []),
     chk('Cambiar al cambiar la intensidad (y en drops)', dj.Drops, b => { dj.Drops = b; goDj(); }),
     slider('Sensibilidad', dj.Sensitivity, 0, 1, x => { dj.Sensitivity = x; goDj(); }),
+    chk('Ignorar la intensidad de las escenas (rotar entre todas)', dj.IgnoreLevel, b => { dj.IgnoreLevel = b; goDj(); }),
     el('div', { id: 'djst' }, el('b'), el('small')),
-    hint('Cambia en el 1 del compás, a una escena de intensidad parecida a la energía. En un drop corta enseguida a una fuerte. Sensibilidad: más alta = reacciona a cambios más chicos de energía. La intensidad de cada escena se elige en la pestaña Escena (Auto = la mide mientras suena).'));
+    djGraph(),
+    hint('Cambia en el 1 del compás, a una escena de intensidad parecida a la energía. En un drop corta enseguida a una fuerte. Sensibilidad: más alta = reacciona a cambios más chicos de energía. La intensidad de cada escena se elige en la pestaña Escena (Auto = la mide mientras suena). Ignorándola, pasa a la siguiente (o al azar con Orden aleatorio) y recorre todas las escenas en el flujo.'));
   card('list', 'Escenas', 'c-scene', true, S.Scenes.length + '');
   // same setting as in Proyecto; the Control card's button says "al azar" after the rebuild
   add(chk('Orden aleatorio', S.Shuffle, b => {
@@ -461,6 +469,59 @@ function renderLive() {
   });
 }
 
+// a graph under a setting: hidden until asked for, and only one open at a time. draw(canvas, title, detail)
+let graph = null;
+const bandText = m => `${BANDS[Math.max(0, BANDS_V.indexOf(m.Band))]} · ganancia ×${(m.Gain ?? 1).toFixed(2)}${m.AutoGain ? ' · auto-ganancia' : ''}`;
+function graphBox(id, label, height, draw) {
+  const toggle = btn('', () => { graph = graph === id ? null : id; document.querySelectorAll('.stm').forEach(x => x.sync()); drawGraphs(); });
+  const view = el('div', {}, el('canvas', { width: 360, height, role: 'img', ariaLabel: label }), el('b'), el('small'));
+  view.firstChild.style.height = height + 'px';
+  const box = el('div', { class: 'stm' }, el('div', { class: 'row' }, toggle), view);
+  box.draw = () => draw(...view.children);
+  box.sync = () => { box.open = graph === id; view.style.display = box.open ? '' : 'none'; toggle.textContent = box.open ? 'Ocultar gráfico' : 'Ver gráfico'; };
+  box.sync();
+  return box;
+}
+function drawGraphs() { document.querySelectorAll('.stm').forEach(box => { if (box.open) box.draw(); }); }
+// a band's last 3 s with its gain, against its threshold
+// cfg() = { m: { Band, Gain, AutoGain, Threshold }, text: level => [status, detail] }, read on every redraw
+const audioGraph = (id, cfg) => graphBox(id, 'Nivel de la banda y umbral', 80, (c, title, detail) => {
+  if (!S.History) return;
+  const { m, text } = cfg(), th = m.Threshold;
+  const values = S.History[Math.max(0, BANDS_V.indexOf(m.Band)) + (m.AutoGain ? BANDS.length : 0)].map(v => v * (m.Gain ?? 1));
+  const g = c.getContext('2d'), w = c.width, h = c.height, n = values.length;
+  const top = Math.max(1, (th ?? 0) * 1.15), y = v => h - Math.min(1, v / top) * h;
+  g.clearRect(0, 0, w, h);
+  values.forEach((v, i) => { g.fillStyle = th != null && v >= th ? '#f66' : '#3cc'; g.fillRect(i * w / n, y(v), w / n - 1, h - y(v)); });
+  if (th != null) { g.fillStyle = '#fff'; g.fillRect(0, Math.min(h - 2, Math.round(y(th))), w, 2); }
+  [title.textContent, detail.textContent] = text(values[n - 1]);
+});
+// the Auto DJ's last 90 s: energy, the levels that would cut, and where it changed scene (series: see AutoDjRunner.Graph)
+const DJ_CUTS = [null, '#fff', '#fd4', '#f55', '#888'];
+const djGraph = () => graphBox('djgraph', 'Energía y cambios de escena del Auto DJ', 120, (c, title, detail) => {
+  if (!S.Dj || !S.Dj.Graph) return;
+  const [energy, punch, up, down, drop, cut] = S.Dj.Graph;
+  const g = c.getContext('2d'), w = c.width, h = c.height, n = energy.length, x = i => i * w / n, y = v => h - 1 - v / 100 * (h - 2);
+  g.clearRect(0, 0, w, h);
+  g.fillStyle = '#176'; energy.forEach((v, i) => g.fillRect(x(i), y(v), w / n, h - y(v)));
+  const dots = (values, color) => { g.fillStyle = color; values.forEach((v, i) => { if (v >= 0) g.fillRect(x(i), y(v) - 1, w / n, 2); }); };
+  dots(punch, '#6ee'); dots(up, '#fd4'); dots(down, '#fd4'); dots(drop, '#f55');
+  cut.forEach((k, i) => { if (k) { g.fillStyle = DJ_CUTS[k]; g.fillRect(x(i), 0, 2, h); } });
+  title.textContent = `Energía ${energy[n - 1]} %`;
+  detail.textContent = 'Últimos 90 s. Relleno = energía; celeste = energía rápida; líneas amarillas = si la energía las pasa, cambia en el próximo 1; línea roja = si la rápida la supera, es un drop. Rayas verticales (cambios de escena): blanca = por compases, amarilla = por intensidad, roja = drop, gris = otro (a mano, duración o auto strobe).';
+});
+// the auto strobe's trigger, and why it does or doesn't fire
+const strobeGraph = () => audioGraph('autostrobe', () => ({ m: S.AutoStrobe, text: level => {
+  const a = S.AutoStrobe, mt = S.Meter;
+  if (!mt) return ['', ''];
+  const cfg = k => { const f = (a.Configs || [])[k]; return f ? `${k + 1}. ${f.Name.trim() || S.StrobeModes[f.Mode] || ''}` : '-'; };
+  const status = mt.Held ? 'Botón: ' + cfg(S.AutoPlaying) : mt.Active ? 'Disparando: ' + cfg(S.AutoPlaying)
+    : !a.Enabled ? 'Apagado' : mt.Blocked ? 'Bloqueado: la escena tiene su propio strobe' : mt.Next < 0 ? 'Ninguna configuración en la rotación'
+    : mt.CooldownLeft > 0 ? `Enfriamiento: ${mt.CooldownLeft.toFixed(1)} s` : 'Listo: esperando que la banda cruce el umbral';
+  return [status, `${bandText(a)} · nivel ${mt.Level.toFixed(2)} · umbral ${a.Threshold.toFixed(2)} · probabilidad ${Math.round(a.Probability)} % · enfriamiento ${Math.round(a.Cooldown)} s`
+    + (mt.LastHit ? ` · último cruce: ${mt.LastHit}` : '') + ` · sigue: ${cfg(mt.Next)}`];
+} }));
+
 // Tap is timed here and only the result goes to the PC/TV: Wi-Fi delays would spoil each single tap
 let taps = [], tapN = 0;
 function tapNow() {
@@ -490,6 +551,7 @@ function noteName(v) { // the note band (0..1, 80..1500 Hz) as 'La 4'
 function live() { // cheap updates every poll, no rebuild
   document.getElementById('tag').style.display = S.Strobe ? 'block' : 'none';
   document.querySelectorAll('[data-cfg]').forEach(d => d.classList.toggle('playing', +d.dataset.cfg === S.AutoPlaying));
+  drawGraphs();
   const s = S.Scenes[S.Current];
   document.getElementById('now').textContent = s ? `${S.Current + 1}/${S.Scenes.length} · ${s.Title} · ${S.SceneTime.toFixed(0)} s${s.Duration > 0 ? ' / ' + s.Duration + ' s' : ''}` : 'Sin escenas';
   const pg = document.getElementById('sprog'); // the playing scene's row: "12 / 30 s" and a bar up to the change
@@ -535,6 +597,7 @@ function renderScene() {
     add(el('div', { class: 'row' },
       btn('Subir', () => post({ op: 'move', i, to: i - 1 })),
       btn('Bajar', () => post({ op: 'move', i, to: i + 1 })),
+      btn('Duplicar', () => { post({ op: 'sceneDup', scene: i }); note('Copia agregada al final del orden'); }),
       btn('Quitar', () => { if (confirm('¿Quitar esta escena del proyecto?')) post({ op: 'remove', i }); }, 'danger')));
     add(el('div', { class: 'row' },
       btn('Sorpresa', () => post({ op: 'surprise', scene: i })),
@@ -627,7 +690,7 @@ const armed = new Set();
 // in use (with their siblings: strobe, mask, monocolor) apart from the rest, like the PC
 function fxEd(effects, base, kp) {
   const defs = S.EffectDefs.filter(d => effects && effects[d.Name]);
-  const grp = n => /^strobe/.test(n) ? 'strobe' : /^mask/.test(n) ? 'mask' : /^tint/.test(n) ? 'tint' : /^tilt/.test(n) ? 'tilt' : /^feedback/.test(n) ? 'feedback' : /^style/.test(n) ? 'style' : /^edges/.test(n) ? 'edges' : n;
+  const grp = n => /^strobe/.test(n) ? 'strobe' : /^mask/.test(n) ? 'mask' : /^tint/.test(n) ? 'tint' : /^tilt/.test(n) ? 'tilt' : /^feedback/.test(n) ? 'feedback' : /^style/.test(n) ? 'style' : /^edges/.test(n) ? 'edges' : /^rgb/.test(n) ? 'rgb' : n;
   const inUse = d => { // same as EffectDefs.IsActive
     const ps = effects[d.Name];
     if (ps.Off) return false;
@@ -1048,7 +1111,8 @@ function renderProj() {
         el('p', { textContent: 'Cuánto tarda el nivel en bajar después de un golpe. Más bajo = baja a 0 entre golpes en temas rápidos.' }));
     const sense = d.BandSense && d.BandSense.length === 4 ? d.BandSense : [1, 1, 1, 1];
     add(el('h3', { textContent: 'Sensibilidad por banda' }),
-        ...sense.map((v, i) => slider(BANDS[i], v, 0.1, 10, x => { sense[i] = x; edit('sense', { op: 'device', sense }); }, true)),
+        ...sense.flatMap((v, i) => [slider(BANDS[i], v, 0.1, 10, x => { sense[i] = x; edit('sense', { op: 'device', sense }); }, true),
+          audioGraph('sense' + i, () => ({ m: { Band: BANDS_V[i] }, text: level => [`Nivel: ${level.toFixed(2)}`, `${BANDS[i]} · sensibilidad ×${sense[i].toFixed(2)}`] }))]),
         el('p', { textContent: 'Con música fuerte cada banda debería llegar cerca de 1 en los golpes (medidores en la pestaña En vivo).' }),
         slider('Suavizado de melodía (s)', d.MelodySmooth ?? 0.8, 0.1, 3, x => edit('melody', { op: 'device', melody: x }), true),
         el('p', { textContent: 'Cuántos segundos promedia la melodía. Más alto = se mueve más suave y lento.' }));
@@ -1092,7 +1156,8 @@ function renderProj() {
   const a = S.AutoStrobe, go = () => edit('auto', { op: 'autostrobe', value: a }), now = () => { go(); S.AutoStrobe = a; render(); }; // S may be a newer poll's: show this edit now
   const C = a.Configs || (a.Configs = [{}]);
   card('auto', 'Auto strobe', 'c-strobe', true, a.Enabled ? 'activado' : 'apagado');
-  add(chk('Activado', a.Enabled, b => { a.Enabled = b; go(); }),
+  add(strobeGraph(), hint('Gráfico: últimos 3 s de la banda; línea blanca = umbral, en rojo lo que lo supera. Dispara cuando cruza hacia arriba, fuera del enfriamiento y según la probabilidad.'),
+      chk('Activado', a.Enabled, b => { a.Enabled = b; go(); }),
       sel('Banda', BANDS, BANDS_V.indexOf(a.Band), i => { a.Band = BANDS_V[i]; go(); }),
       slider('Ganancia', a.Gain, 0.1, 10, x => { a.Gain = x; go(); }, true),
       chk('Autoganancia', a.AutoGain, b => { a.AutoGain = b; go(); }),
@@ -1100,7 +1165,7 @@ function renderProj() {
       slider('Probabilidad (%)', a.Probability, 0, 100, x => { a.Probability = x; go(); }),
       slider('Enfriamiento (s)', a.Cooldown, 0, 120, x => { a.Cooldown = x; go(); }),
       sel('Elegir configuración', ['En orden', 'Al azar'], a.Shuffle ? 1 : 0, i => { a.Shuffle = i === 1; go(); }),
-      el('p', { textContent: 'Cada ráfaga usa una configuración. No se dispara mientras la escena que suena tiene su propio strobe. El botón STROBE del teléfono usa la que toca a continuación.' }));
+      el('p', { textContent: 'Cada ráfaga usa una configuración. No se dispara mientras la escena que suena tiene su propio strobe. Cada vez que apretás el botón STROBE del teléfono usa la siguiente (en orden o al azar).' }));
   if (C.length < 16) add(el('div', { class: 'row' }, btn('Agregar configuración', () => { C.push({ Name: '', On: true, RandomDuration: false, Duration: 2, MinDuration: 1, MaxDuration: 4,
     Rhythm: 'Linear', NextScene: false, Rate: 3, Duty: 0.3, Intensity: 1, Mode: 0, Hue: 0 }); now(); })));
   C.forEach((f, k) => {

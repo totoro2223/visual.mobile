@@ -200,7 +200,8 @@ public sealed unsafe class Renderer : IDisposable
         float maxHz = allowFastStrobe ? 20f : EffectDefs.SafeStrobeHz;
         player.Project.EnsureEffects();
         bool sceneStrobe = Fx(player, audio, "strobeRate") > 0;
-        if (autoStrobe.Update(player.Project.AutoStrobe, audio.Bands, dt, maxHz, blocked: sceneStrobe)
+        if (StrobeHeld && !autoStrobe.Held) strobePhase = 0; // a press flashes at once
+        if (autoStrobe.Update(player.Project.AutoStrobe, audio.Bands, dt, maxHz, blocked: sceneStrobe, held: StrobeHeld)
             && autoStrobe.Ended(player.Project.AutoStrobe)?.NextScene == true) player.Next();
         autoDj.Update(player.Project.AutoDj, player, audio.Music, dt);
         OnDrop(player, audio.Music, dt);

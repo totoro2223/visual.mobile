@@ -83,6 +83,8 @@ public static class EffectDefs
         new("tiltY", "Inclinación Y", -80, 80, 0),   // + lays the right side away
         new("tiltPersp", "Perspectiva", 0.2f, 3, 1), // higher = the far side shrinks more
         new("chroma", "Aberración cromática", 0, 0.05f, 0),
+        new("rgbSplit", "Separación RGB", 0, 0.25f, 0),    // red and blue moved apart over the whole picture, fraction of the width
+        new("rgbAngle", "Separación RGB ángulo", 0, 360, 0), // degrees: 0 horizontal, 90 vertical; Lineal spins it
         new("vignette", "Viñeta", 0, 1, 0),
         new("edges", "Solo bordes", 0, 1, 0),        // only the outlines, at full brightness: lines (sheets in haze)
         new("edgesWidth", "Bordes grosor", 0.5f, 8, 1.5f), // pixels
@@ -127,11 +129,11 @@ public static class EffectDefs
 
     /// <summary>Effects shown and moved together (strobe, mask, monocolor): one in use pulls in its siblings.</summary>
     public static string Group(string name) =>
-        name.StartsWith("strobe") ? "strobe" : name.StartsWith("mask") ? "mask" : name.StartsWith("tint") ? "tint" : name.StartsWith("tilt") ? "tilt" : name.StartsWith("feedback") ? "feedback" : name.StartsWith("style") ? "style" : name.StartsWith("edges") ? "edges" : name;
+        name.StartsWith("strobe") ? "strobe" : name.StartsWith("mask") ? "mask" : name.StartsWith("tint") ? "tint" : name.StartsWith("tilt") ? "tilt" : name.StartsWith("feedback") ? "feedback" : name.StartsWith("style") ? "style" : name.StartsWith("edges") ? "edges" : name.StartsWith("rgb") ? "rgb" : name;
 
     /// <summary>Short names of the effects a scene is using; the strobe counts once, by its rate.</summary>
     public static string[] ActiveLabels(Dictionary<string, ParamState> fx) => All
-        .Where(d => d.Name is not ("strobeDuty" or "strobeIntensity" or "strobeMode" or "strobeHue" or "tintHue" or "maskX" or "maskY" or "maskSoft" or "maskRepX" or "maskRepY" or "maskSepX" or "maskSepY" or "tiltY" or "tiltPersp" or "feedbackZoom" or "feedbackRot" or "feedbackHue" or "styleAmount" or "styleSize" or "edgesWidth")
+        .Where(d => d.Name is not ("strobeDuty" or "strobeIntensity" or "strobeMode" or "strobeHue" or "tintHue" or "maskX" or "maskY" or "maskSoft" or "maskRepX" or "maskRepY" or "maskSepX" or "maskSepY" or "tiltY" or "tiltPersp" or "feedbackZoom" or "feedbackRot" or "feedbackHue" or "styleAmount" or "styleSize" or "edgesWidth" or "rgbAngle")
                     && fx.TryGetValue(d.Name, out var ps) && IsActive(d, ps))
         .Select(d => d.Name == "strobeRate" ? "Strobe" : d.Name.StartsWith("mask") ? "Máscara" : d.Name.StartsWith("tilt") ? "Inclinación" : d.Label)
         .Distinct()
@@ -149,7 +151,7 @@ public static class EffectDefs
         uniform float palette, paletteMix, blackCut; // the project's look; 0 in a layer's pass (applied once, at the end)
         uniform float blackout, invert;              // held buttons; 0 in a layer's pass
         uniform float hit, seed, now;                // glitch: 1 on a beat, its random pattern; now = seconds (grain)
-        uniform float brightness, contrast, saturation, hue, zoom, rotation, kaleido, chroma, vignette, feedback, tint, tintHue, opacity, feedbackZoom, feedbackRot, feedbackHue, edges, edgesWidth, bloom, glitch, style, styleAmount, styleSize, strobe, strobeMode, strobeHue, maskX, maskY, maskW, maskH, maskSoft, maskRepX, maskRepY, maskSepX, maskSepY, tiltX, tiltY, tiltPersp;
+        uniform float brightness, contrast, saturation, hue, zoom, rotation, kaleido, chroma, vignette, feedback, tint, tintHue, opacity, feedbackZoom, feedbackRot, feedbackHue, edges, edgesWidth, bloom, glitch, style, styleAmount, styleSize, strobe, strobeMode, strobeHue, maskX, maskY, maskW, maskH, maskSoft, maskRepX, maskRepY, maskSepX, maskSepY, rgbSplit, rgbAngle, tiltX, tiltY, tiltPersp;
         varying vec2 isf_FragNormCoord;
         const float TAU = 6.2831853;
 
@@ -248,7 +250,8 @@ public static class EffectDefs
                 float band = floor(isf_FragNormCoord.y * 16.0);
                 if (hash(vec2(band, seed)) > 0.5) uv.x += (hash(vec2(seed, band + 3.1)) - 0.5) * 0.25 * g;
             }
-            vec2 off = (uv - 0.5) * chroma + vec2(0.015 * g, 0.0);
+            vec2 off = (uv - 0.5) * chroma + vec2(0.015 * g, 0.0)
+                + rgbSplit * vec2(cos(radians(rgbAngle)), sin(radians(rgbAngle)) * RENDERSIZE.x / RENDERSIZE.y); // same distance on screen at any angle
             vec3 c = vec3(scene(uv + off).r, scene(uv).g, scene(uv - off).b);
             if (edges > 0.0) { // brightness changes across a few pixels become lines, in the color of the bright side at full strength
                 vec2 e = edgesWidth / RENDERSIZE;

@@ -75,6 +75,12 @@ public sealed class AutoStrobeRunner(Random? rng = null)
     int next = -1;
 
     public bool Active => left > 0;
+    /// <summary>The STROBE button is down.</summary>
+    public bool Held { get; private set; }
+    /// <summary>The band as compared with the threshold (gain applied), now.</summary>
+    public float Level { get; private set; }
+    /// <summary>What happened the last time the level crossed the threshold; "" = not yet.</summary>
+    public string LastHit { get; private set; } = "";
     public bool Blocked { get; private set; }
     public double CooldownLeft => Math.Max(0, cool);
     /// <summary>Seconds since the last accepted band hit inside the current burst (for Beat rhythm).</summary>
@@ -84,7 +90,7 @@ public sealed class AutoStrobeRunner(Random? rng = null)
 
     /// <summary>The flash to use now: the burst's configuration, else the one coming next (for "hold to strobe").</summary>
     public StrobeConfig Flash(AutoStrobe c) =>
-        c.Configs.ElementAtOrDefault(Active ? Current : Upcoming(c)) ?? c.Configs.FirstOrDefault() ?? Fallback;
+        c.Configs.ElementAtOrDefault(Active || Held ? Current : Upcoming(c)) ?? c.Configs.FirstOrDefault() ?? Fallback;
 
     /// <summary>The configuration that ended, on the frame Update returns true.</summary>
     public StrobeConfig? Ended(AutoStrobe c) => c.Configs.ElementAtOrDefault(Current);
@@ -101,10 +107,17 @@ public sealed class AutoStrobeRunner(Random? rng = null)
     }
 
     /// <summary>Returns true on the frame a burst ends. <paramref name="blocked"/> (the scene has its own strobe on)
-    /// prevents bursts and cuts a running one without counting it as finished.</summary>
-    public bool Update(AutoStrobe c, AudioBands bands, float dt, float maxHz, bool blocked = false)
+    /// prevents bursts and cuts a running one without counting it as finished. <paramref name="held"/>: the STROBE
+    /// button; each press plays the configuration coming next, and replaces a running burst.</summary>
+    public bool Update(AutoStrobe c, AudioBands bands, float dt, float maxHz, bool blocked = false, bool held = false)
     {
-        float level = bands.Get(c.Band, c.AutoGain) * c.Gain;
+        float level = Level = bands.Get(c.Band, c.AutoGain) * c.Gain;
+        if (held && !Held)
+        {
+            if (Active) { left = 0; cool = c.Cooldown; }
+            Take(c);
+        }
+        Held = held;
         bool cross = level >= c.Threshold && !above;
         above = level >= c.Threshold;
         sinceHit += dt;
@@ -120,21 +133,30 @@ public sealed class AutoStrobeRunner(Random? rng = null)
             cool = c.Cooldown;
             return true;
         }
-        if (c.Enabled && cross && cool <= 0 && rng.NextDouble() * 100 < c.Probability) Start(c);
+        if (!c.Enabled || !cross || held) return false;
+        if (cool > 0) LastHit = "ignorado: en enfriamiento";
+        else if (rng.NextDouble() * 100 >= c.Probability) LastHit = "no salió (probabilidad)";
+        else { LastHit = "disparó"; Start(c); }
         return false;
     }
 
     /// <summary>Starts a burst with the configuration coming next (also when the auto strobe is off: a drop's burst).</summary>
     public void Start(AutoStrobe c)
     {
-        int k = Upcoming(c);
-        if (k < 0) return;
-        Current = k;
-        next = -1;
-        var f = c.Configs[k];
+        if (Take(c) is not { } f) return;
         left = f.RandomDuration
             ? f.MinDuration + rng.NextDouble() * Math.Max(0, f.MaxDuration - f.MinDuration)
             : f.Duration;
         sinceHit = 0;
+    }
+
+    /// <summary>The configuration coming next becomes the current one; null = none is on.</summary>
+    StrobeConfig? Take(AutoStrobe c)
+    {
+        int k = Upcoming(c);
+        if (k < 0) return null;
+        Current = k;
+        next = -1;
+        return c.Configs[k];
     }
 }

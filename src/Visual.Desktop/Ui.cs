@@ -206,6 +206,9 @@ sealed partial class App
         ImGui.SetNextItemWidth(160);
         if (ImGui.SliderFloat("Sensibilidad", ref sens, 0, 1)) c.Sensitivity = sens;
         if (ImGui.IsItemHovered()) ImGui.SetTooltip("Más alta = reacciona a cambios más chicos de energía");
+        bool all = c.IgnoreLevel;
+        if (ImGui.Checkbox("Ignorar la intensidad de las escenas (rotar entre todas)", ref all)) c.IgnoreLevel = all;
+        if (ImGui.IsItemHovered()) ImGui.SetTooltip("Pasa a la siguiente (o al azar con Orden aleatorio) en vez de elegir según la energía");
         ImGui.EndDisabled();
         var dj = renderer.AutoDj;
         if (dj.Active) BoldText(dj.Status(c, project)); else ImGui.TextDisabled(dj.Status(c, project));
@@ -270,6 +273,7 @@ sealed partial class App
                 if (ImGui.InputFloat("Duración (s, 0 = manual)##live", ref d, 1, 10, "%.1f")) scenes[selected].Duration = Math.Max(0, d);
                 ImGui.SetNextItemWidth(160);
                 IntensityCombo("Intensidad##live", scenes[selected]);
+                if (ImGui.Button("Duplicar escena")) scenes.Add(scenes[selected].Clone()); // to the end of the order
             }
         }
 
@@ -1010,7 +1014,7 @@ sealed partial class App
         }
         later?.Invoke();
         if (a.Configs.Count < AutoStrobe.MaxConfigs && ImGui.Button("Agregar configuración")) a.Configs.Add(new());
-        ImGui.TextDisabled("Cada ráfaga usa una configuración. El botón STROBE del teléfono usa la que toca a continuación.");
+        ImGui.TextDisabled("Cada ráfaga usa una configuración. Cada vez que apretás el botón STROBE del teléfono usa la siguiente.");
         ImGui.TextDisabled("No se dispara mientras la escena que suena tiene su propio strobe.");
         ImGui.PopID();
     }

@@ -69,6 +69,9 @@ public sealed class Scene : Picture
 
     [JsonIgnore] public string Title => Name.Trim() != "" ? Name.Trim() : Shader;
 
+    /// <summary>Everything that is saved, copied; the Sorpresa undo is not.</summary>
+    public Scene Clone() => JsonSerializer.Deserialize<Scene>(JsonSerializer.Serialize(this))!;
+
     /// <summary>Small picture of the scene as it last played (Thumbs.Pack), for the lists; null = not played yet.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Thumb { get; set; }
