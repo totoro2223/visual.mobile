@@ -9,6 +9,7 @@ public static class Blends
         uniform sampler2D below;
         uniform sampler2D over;
         uniform int mode;
+        uniform float weight; // 0..1: fades the layer in or out (a scene change)
         varying vec2 isf_FragNormCoord;
 
         float lum(vec3 c) { return dot(c, vec3(0.3, 0.59, 0.11)); }
@@ -54,7 +55,7 @@ public static class Blends
             vec3 b = texture2D(below, isf_FragNormCoord).rgb;
             vec4 o = texture2D(over, isf_FragNormCoord);
             vec3 s = o.a > 0.0 ? clamp(o.rgb / o.a, 0.0, 1.0) : vec3(0.0);
-            gl_FragColor = vec4(mix(b, clamp(blend(b, s), 0.0, 1.0), o.a), 1.0);
+            gl_FragColor = vec4(mix(b, clamp(blend(b, s), 0.0, 1.0), o.a * weight), 1.0);
         }
         """;
 }
@@ -67,6 +68,8 @@ public static class EffectDefs
     /// <summary>Also the auto strobe's modes. 3 uses the hue, 4 picks a new one each flash. Before All: statics initialize in order.</summary>
     public static readonly string[] StrobeModes = ["Blanco", "Negro", "Invertir", "Color", "Color al azar"];
     /// <summary>Screen styles. Lines in haze read as sheets of light; the grain only scales light, so black stays black.</summary>
+    /// <summary>What shows past the picture's edge when it is zoomed out or turned (tilt keeps its own black outside the plane).</summary>
+    public static readonly string[] ZoomEdges = ["Espejo", "Mosaico", "Negro"];
     public static readonly string[] StyleNames = ["Nada", "Líneas horizontales", "Líneas verticales", "Grano", "Tramado", "Posterizado", "Puntos"]; // puntos: one dot per cell, a separate beam each
 
     public static readonly EffectDef[] All =
@@ -76,6 +79,7 @@ public static class EffectDefs
         new("saturation", "Saturación", 0, 3, 1),
         new("hue", "Hue", 0, 1, 0),
         new("zoom", "Zoom", 0.2f, 5, 1),
+        new("zoomEdge", "Zoom borde", 0, 2, 0, ZoomEdges),
         new("rotation", "Rotación", 0, 1, 0),
         new("kaleido", "Caleidoscopio", 0, 12, 0),
         // tilt: the picture as a plane seen in perspective; outside the plane is black
@@ -129,7 +133,7 @@ public static class EffectDefs
 
     /// <summary>Effects shown and moved together (strobe, mask, monocolor): one in use pulls in its siblings.</summary>
     public static string Group(string name) =>
-        name.StartsWith("strobe") ? "strobe" : name.StartsWith("mask") ? "mask" : name.StartsWith("tint") ? "tint" : name.StartsWith("tilt") ? "tilt" : name.StartsWith("feedback") ? "feedback" : name.StartsWith("style") ? "style" : name.StartsWith("edges") ? "edges" : name.StartsWith("rgb") ? "rgb" : name;
+        name.StartsWith("strobe") ? "strobe" : name.StartsWith("mask") ? "mask" : name.StartsWith("tint") ? "tint" : name.StartsWith("tilt") ? "tilt" : name.StartsWith("feedback") ? "feedback" : name.StartsWith("style") ? "style" : name.StartsWith("edges") ? "edges" : name.StartsWith("rgb") ? "rgb" : name.StartsWith("zoom") ? "zoom" : name;
 
     /// <summary>Short names of the effects a scene is using; the strobe counts once, by its rate.</summary>
     public static string[] ActiveLabels(Dictionary<string, ParamState> fx) => All
@@ -151,7 +155,7 @@ public static class EffectDefs
         uniform float palette, paletteMix, blackCut; // the project's look; 0 in a layer's pass (applied once, at the end)
         uniform float blackout, invert;              // held buttons; 0 in a layer's pass
         uniform float hit, seed, now;                // glitch: 1 on a beat, its random pattern; now = seconds (grain)
-        uniform float brightness, contrast, saturation, hue, zoom, rotation, kaleido, chroma, vignette, feedback, tint, tintHue, opacity, feedbackZoom, feedbackRot, feedbackHue, edges, edgesWidth, bloom, glitch, style, styleAmount, styleSize, strobe, strobeMode, strobeHue, maskX, maskY, maskW, maskH, maskSoft, maskRepX, maskRepY, maskSepX, maskSepY, rgbSplit, rgbAngle, tiltX, tiltY, tiltPersp;
+        uniform float brightness, contrast, saturation, hue, zoom, zoomEdge, rotation, kaleido, chroma, vignette, feedback, tint, tintHue, opacity, feedbackZoom, feedbackRot, feedbackHue, edges, edgesWidth, bloom, glitch, style, styleAmount, styleSize, strobe, strobeMode, strobeHue, maskX, maskY, maskW, maskH, maskSoft, maskRepX, maskRepY, maskSepX, maskSepY, rgbSplit, rgbAngle, tiltX, tiltY, tiltPersp;
         varying vec2 isf_FragNormCoord;
         const float TAU = 6.2831853;
 
@@ -206,7 +210,10 @@ public static class EffectDefs
                 float ang = abs(mod(atan(p.y, p.x), seg) - seg * 0.5);
                 p = length(p) * vec2(cos(ang), sin(ang));
             }
-            return p / asp + 0.5;
+            vec2 r = p / asp + 0.5;
+            if (zoomEdge > 1.5) { if (any(lessThan(r, vec2(0.0))) || any(greaterThan(r, vec2(1.0)))) onPlane = 0.0; } // black past the edge
+            else if (zoomEdge > 0.5) r = fract(r); // tiles; the default is the texture's mirrored repeat
+            return r;
         }
 
         vec3 hueShift(vec3 c, float h) {

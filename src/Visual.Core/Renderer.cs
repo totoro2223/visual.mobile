@@ -40,6 +40,7 @@ public sealed unsafe class Renderer : IDisposable
     readonly Dictionary<string, ShaderProgram> cache = [];
     Target sceneA, sceneB, ping, pong;
     Target layerRaw, layerFx, spare; // layers: its shader, its effects, the mix (swapped with the scene's picture)
+    Target outSpare; // layers drawn after the scene's effects: the mix, swapped with ping (same wrap mode)
     float maxHzNow = EffectDefs.SafeStrobeHz, strobeScale = 1;
     int w, h, frameIndex;
     double strobePhase;
@@ -233,6 +234,12 @@ public sealed unsafe class Renderer : IDisposable
             bool fading = player.Previous >= 0;
             if (fading) DrawScene(player.Project, scenes[player.Previous], player.PrevTime, dt, ref sceneB, audio);
             DrawPost(player, audio, dt, fading ? OldMix(player, audio.Bands, maxHz, Time) : 0, maxHz);
+            // layers kept out of the scene's effects go on top now; black and each strobe flash still win
+            if (!Held("blackout") && !strobeWasOn)
+            {
+                if (fading) DrawLayers(player.Project, scenes[player.Previous], player.PrevTime, dt, ref ping, ref outSpare, audio, afterFx: true, 1 - player.Fade);
+                if (player.Current >= 0) DrawLayers(player.Project, scenes[player.Current], player.SceneTime, dt, ref ping, ref outSpare, audio, afterFx: true, fading ? player.Fade : 1);
+            }
             MeasureMotion(player, dt);
             TakeThumb(player);
         }
@@ -317,10 +324,16 @@ public sealed unsafe class Renderer : IDisposable
     void DrawScene(Project project, Scene? scene, double time, float dt, ref Target target, AudioAnalyzer audio)
     {
         DrawPicture(scene, time, dt, target, audio);
-        if (scene == null) return;
+        if (scene != null) DrawLayers(project, scene, time, dt, ref target, ref spare, audio, afterFx: false, 1);
+    }
+
+    /// <summary>The scene's layers that go before its effects (afterFx false) or after them, each mixed over target;
+    /// weight fades them in or out during a scene change.</summary>
+    void DrawLayers(Project project, Scene scene, double time, float dt, ref Target target, ref Target scratch, AudioAnalyzer audio, bool afterFx, float weight)
+    {
         foreach (var l in scene.Layers)
         {
-            if (l.Off || Get(l.Shader).Id == 0) continue;
+            if (l.Off || l.NoSceneFx != afterFx || weight <= 0 || Get(l.Shader).Id == 0) continue;
             DrawPicture(l, time, dt, layerRaw, audio, below: target.Tex);
             var st = LayerStateFor(l);
             float E(string n) => Fx(l, n, audio);
@@ -359,8 +372,9 @@ public sealed unsafe class Renderer : IDisposable
             gl.Uniform1(post.Loc(gl, "strobeHue"), mode > 3.5f ? st.RandomHue : E("strobeHue"));
             gl.DrawArrays(PrimitiveType.TriangleStrip, 0, 4);
 
-            gl.BindFramebuffer(FramebufferTarget.Framebuffer, spare.Fbo);
+            gl.BindFramebuffer(FramebufferTarget.Framebuffer, scratch.Fbo);
             gl.UseProgram(blend.Id);
+            gl.Uniform1(blend.Loc(gl, "weight"), weight);
             gl.ActiveTexture(TextureUnit.Texture0);
             gl.BindTexture(TextureTarget.Texture2D, target.Tex);
             gl.Uniform1(blend.Loc(gl, "below"), 0);
@@ -370,7 +384,7 @@ public sealed unsafe class Renderer : IDisposable
             gl.Uniform1(blend.Loc(gl, "mode"), (int)l.Blend);
             gl.DrawArrays(PrimitiveType.TriangleStrip, 0, 4);
             gl.ActiveTexture(TextureUnit.Texture0);
-            (target, spare) = (spare, target);
+            (target, scratch) = (scratch, target);
         }
     }
 
@@ -633,7 +647,7 @@ public sealed unsafe class Renderer : IDisposable
     void EnsureSize(int width, int height)
     {
         if (width == w && height == h) return;
-        foreach (var t in new[] { sceneA, sceneB, ping, pong, layerRaw, layerFx, spare })
+        foreach (var t in new[] { sceneA, sceneB, ping, pong, layerRaw, layerFx, spare, outSpare })
             if (t.Fbo != 0) { gl.DeleteFramebuffer(t.Fbo); gl.DeleteTexture(t.Tex); }
         w = width;
         h = height;
@@ -644,6 +658,7 @@ public sealed unsafe class Renderer : IDisposable
         layerRaw = MakeTarget(true);
         layerFx = MakeTarget(false);
         spare = MakeTarget(true);
+        outSpare = MakeTarget(false);
     }
 
     // ---- how much the playing scene moves (Scene.Motion, the Auto DJ's guess of its intensity) ----
@@ -798,7 +813,7 @@ public sealed unsafe class Renderer : IDisposable
         gl.DeleteProgram(post.Id);
         gl.DeleteProgram(blend.Id);
         foreach (var s in layerStates.Values) s.Free(gl);
-        foreach (var t in new[] { sceneA, sceneB, ping, pong, probe, thumbTarget, layerRaw, layerFx, spare })
+        foreach (var t in new[] { sceneA, sceneB, ping, pong, probe, thumbTarget, layerRaw, layerFx, spare, outSpare })
             if (t.Fbo != 0) { gl.DeleteFramebuffer(t.Fbo); gl.DeleteTexture(t.Tex); }
         gl.DeleteTexture(waveTex);
         gl.DeleteTexture(fftTex);

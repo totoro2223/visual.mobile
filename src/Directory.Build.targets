@@ -1,0 +1,12 @@
+<Project>
+  <!-- When each shader arrived, from git (file dates are lost on clone): "@seconds" then the .fs paths added in that commit.
+       Read by Remote.ShaderArrivals for "newest first"; the APK carries it. No git: the file dates are used. -->
+  <Target Name="ShaderArrivals" BeforeTargets="BeforeBuild" Condition="'$(MSBuildProjectName)' != 'Visual.Core'">
+    <PropertyGroup><ShaderDir>$(MSBuildThisFileDirectory)..\shaders</ShaderDir></PropertyGroup>
+    <Exec Command="git -c core.quotepath=false log --no-renames --diff-filter=A --name-only --format=@%25%25at -- *.fs &gt; llegada.txt"
+          WorkingDirectory="$(ShaderDir)" ContinueOnError="true" StandardOutputImportance="low" StandardErrorImportance="high" />
+    <ItemGroup Condition="'$(MSBuildProjectName)' == 'Visual.Android' and Exists('$(ShaderDir)\llegada.txt')">
+      <AndroidAsset Include="$(ShaderDir)\llegada.txt" Link="Assets\shaders\llegada.txt" />
+    </ItemGroup>
+  </Target>
+</Project>

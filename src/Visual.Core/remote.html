@@ -690,7 +690,7 @@ const armed = new Set();
 // in use (with their siblings: strobe, mask, monocolor) apart from the rest, like the PC
 function fxEd(effects, base, kp) {
   const defs = S.EffectDefs.filter(d => effects && effects[d.Name]);
-  const grp = n => /^strobe/.test(n) ? 'strobe' : /^mask/.test(n) ? 'mask' : /^tint/.test(n) ? 'tint' : /^tilt/.test(n) ? 'tilt' : /^feedback/.test(n) ? 'feedback' : /^style/.test(n) ? 'style' : /^edges/.test(n) ? 'edges' : /^rgb/.test(n) ? 'rgb' : n;
+  const grp = n => /^strobe/.test(n) ? 'strobe' : /^mask/.test(n) ? 'mask' : /^tint/.test(n) ? 'tint' : /^tilt/.test(n) ? 'tilt' : /^feedback/.test(n) ? 'feedback' : /^style/.test(n) ? 'style' : /^edges/.test(n) ? 'edges' : /^rgb/.test(n) ? 'rgb' : /^zoom/.test(n) ? 'zoom' : n;
   const inUse = d => { // same as EffectDefs.IsActive
     const ps = effects[d.Name];
     if (ps.Off) return false;
@@ -740,9 +740,11 @@ function layersEd(i) {
   L.forEach((l, k) => {
     const base = { scene: i, layer: k }, kp = `L${k}`, set = v => post({ op: 'layerSet', ...base, ...v });
     const bi = Math.max(0, BLENDS_V.indexOf(l.Blend));
-    card('layer' + k, `Capa ${k + 1}`, 'c-scene', true, `${l.Shader} · ${names[bi]}${l.Off ? ' · oculta' : ''}${l.Fx.length ? ' · ' + l.Fx.join(', ') : ''}`);
+    card('layer' + k, `Capa ${k + 1}`, 'c-scene', true, `${l.Shader} · ${names[bi]}${l.Off ? ' · oculta' : ''}${l.NoSceneFx ? ' · sin efectos de escena' : ''}${l.Fx.length ? ' · ' + l.Fx.join(', ') : ''}`);
     add(chk('Visible', !l.Off, b => set({ off: !b })),
       sel('Blend', names, bi, j => set({ blend: j })),
+      chk('Recibe los efectos de la escena', !l.NoSceneFx, b => set({ sceneFx: b })),
+      hint('Destildada: se dibuja encima de todo, después del zoom, la rotación y demás efectos de la escena, con su blend y sus propios efectos.'),
       sel('Shader', S.Shaders, Math.max(0, S.Shaders.indexOf(l.Shader)), j => set({ shader: S.Shaders[j] })),
       el('div', { class: 'row' },
         btn('Subir', () => post({ op: 'layerMove', ...base, to: k - 1 })),
@@ -959,9 +961,20 @@ function renderPreview() {
   // sources and compiled shaders are kept across rebuilds; only a changed file (new stamp) is fetched and compiled again
   tileObs?.disconnect();
   midObs?.disconnect();
+  tiles = []; // until fillPreview: the order may need the arrival dates first
   tileObs = new IntersectionObserver(es => es.forEach(e => e.target.tile.vis = e.isIntersecting));
   midObs = new IntersectionObserver(es => es.forEach(e => e.target.tile.mid = e.isIntersecting), { rootMargin: '-30% 0px -30% 0px' });
-  tiles = S.Shaders.map(name => {
+  const byNew = store.get('pvOrder') === 'new';
+  add(sel('Orden', ['Alfabético', 'Más nuevos primero'], byNew ? 1 : 0, j => { store.set('pvOrder', j ? 'new' : 'abc'); sig = ''; }));
+  const box = el('div', { class: 'thumbs' });
+  add(box);
+  // newest first: by when each shader arrived (the commit that added it); ties stay alphabetical
+  (byNew ? fetch('/shaderArrival?k=' + encodeURIComponent(K), { cache: 'no-store' }).then(r => r.json()).catch(() => ({})) : Promise.resolve(null))
+    .then(arr => { if (box.isConnected) fillPreview(box, arr ? [...S.Shaders].sort((a, b) => (arr[b] ?? 0) - (arr[a] ?? 0)) : S.Shaders); });
+  add(hint('Se mueven las del medio de la pantalla; las demás muestran una foto guardada en este navegador. Tocá una para verla en grande y probar sus parámetros. Audio simulado, imágenes como patrón gris y sin los efectos globales.'));
+}
+function fillPreview(box, names) {
+  tiles = names.map(name => {
     const c = el('canvas', { width: 192, height: 108 }), lab = el('span', { textContent: name.replace(/\.fs$/i, '') });
     const b = el('button', { class: 'thumb', title: name, onclick: () => openPreview(name) }, c, lab);
     b.tile = { name, c, ctx: c.getContext('2d'), lab, vis: false, mid: false, key: null, info: null, asked: false, still: false, bad: false, frames: 0 };
@@ -969,14 +982,13 @@ function renderPreview() {
     midObs.observe(b);
     return b;
   });
-  add(el('div', { class: 'thumbs' }, ...tiles));
+  box.append(...tiles);
   tiles = tiles.map(b => b.tile);
   const mine = tiles;
   fetch('/shaderStamps?k=' + encodeURIComponent(K), { cache: 'no-store' }).then(r => r.json()).catch(() => ({})).then(st => {
     pvStamps = st;
     for (const t of mine) pvReady(t);
   });
-  add(hint('Se mueven las del medio de la pantalla; las demás muestran una foto guardada en este navegador. Tocá una para verla en grande y probar sus parámetros. Audio simulado, imágenes como patrón gris y sin los efectos globales.'));
 }
 function pvReady(t) { // the tile's saved still, if it is of the current file
   t.key = pvKey(t.name);

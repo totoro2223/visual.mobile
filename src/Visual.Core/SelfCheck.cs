@@ -302,6 +302,7 @@ public static class SelfCheck
         var split = new Scene();
         split.EnsureEffects();
         split.Effects["rgbSplit"].Value = [0.1f];
+        Check(EffectDefs.Group("zoomEdge") == EffectDefs.Group("zoom") && EffectDefs.PostFragment("").Contains("zoomEdge"), "zoom: borde en el grupo del zoom");
         split.Effects["rgbAngle"].Value = [90];
         Check(EffectDefs.Group("rgbAngle") == EffectDefs.Group("rgbSplit") && EffectDefs.ActiveLabels(split.Effects).SequenceEqual(["Separación RGB"]),
             "efectos: separación RGB, una sola etiqueta");
@@ -367,6 +368,9 @@ public static class SelfCheck
         Remote.Apply(cmd("""{"op":"layerSet","scene":0,"layer":0,"blend":4,"off":true}"""), pl, sh);
         Remote.Apply(cmd("""{"op":"layerSet","scene":0,"layer":0,"blend":99}"""), pl, sh);
         Check(s.Layers[0] is { Blend: BlendMode.Screen, Off: true }, "capas: blend y apagar");
+        Check(!s.Layers[0].NoSceneFx, "capas: reciben los efectos de la escena por defecto");
+        Remote.Apply(cmd("""{"op":"layerSet","scene":0,"layer":0,"sceneFx":false}"""), pl, sh);
+        Check(s.Layers[0] is { NoSceneFx: true, Blend: BlendMode.Screen }, "capas: sin efectos de escena");
         Remote.Apply(cmd("""{"op":"layerDup","scene":0,"layer":0}"""), pl, sh);
         Check(s.Layers.Count == 2 && s.Layers[1].Effects["hue"] != s.Layers[0].Effects["hue"] && s.Layers[1].Effects["hue"].Value[0] == 0.75f, "capas: duplicar es una copia");
         Remote.Apply(cmd("""{"op":"layerSet","scene":0,"layer":1,"shader":"a.fs","off":false}"""), pl, sh);
@@ -530,6 +534,11 @@ public static class SelfCheck
                 Check(http.GetAsync("/shaderSource?k=secreto&name=" + bad).Result.StatusCode == System.Net.HttpStatusCode.BadRequest, "vista previa: rechaza " + bad);
             var stamps = System.Text.Json.Nodes.JsonNode.Parse(http.GetStringAsync("/shaderStamps?k=secreto").Result)!;
             Check(stamps["b.fs"]?.GetValue<long>() > 0 && stamps["b.vs"] == null, "vista previa: versiones de los shaders");
+            File.WriteAllText(Path.Combine(dir, "c.fs"), "void main(){}");
+            File.WriteAllText(Path.Combine(dir, Remote.ArrivalFile), "@200\n\nshaders/b.fs\n@100\n\nshaders/b.fs\nshaders/x.fs\n");
+            var arr = System.Text.Json.Nodes.JsonNode.Parse(http.GetStringAsync("/shaderArrival?k=secreto").Result)!;
+            Check(arr["b.fs"]?.GetValue<long>() == 200000 && arr["c.fs"]?.GetValue<long>() > 1_000_000_000_000 && arr["x.fs"] == null,
+                "vista previa: orden de llegada (git y, sin commit, fecha del archivo)");
 
             // project JSON: download answered by the host thread, upload checked before it is queued
             var dl = http.GetAsync("/project?k=secreto");

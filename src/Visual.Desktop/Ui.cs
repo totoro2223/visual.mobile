@@ -418,7 +418,7 @@ sealed partial class App
             var prog = renderer.Get(l.Shader);
             var fx = string.Join(" · ", EffectDefs.ActiveLabels(l.Effects));
             if (l.Off) ImGui.PushStyleVar(ImGuiStyleVar.Alpha, 0.45f);
-            bool open = ImGui.TreeNode($"{i + 1}. {l.Shader}   [{Layer.BlendNames[(int)l.Blend]}]{(fx == "" ? "" : "   " + fx)}###layer");
+            bool open = ImGui.TreeNode($"{i + 1}. {l.Shader}   [{Layer.BlendNames[(int)l.Blend]}]{(l.NoSceneFx ? "   sin efectos de escena" : "")}{(fx == "" ? "" : "   " + fx)}###layer");
             if (l.Off) ImGui.PopStyleVar();
             if (open)
             {
@@ -426,6 +426,9 @@ sealed partial class App
                 if (shaderFiles.Length > 0 && ImGui.Combo("Shader", ref si, shaderFiles, shaderFiles.Length)) l.Shader = shaderFiles[si];
                 int b = Enum.IsDefined(l.Blend) ? (int)l.Blend : 0;
                 if (ImGui.Combo("Blend", ref b, Layer.BlendNames, Layer.BlendNames.Length)) l.Blend = (BlendMode)b;
+                bool sfx = !l.NoSceneFx;
+                if (ImGui.Checkbox("Recibe los efectos de la escena", ref sfx)) l.NoSceneFx = !sfx;
+                if (ImGui.IsItemHovered()) ImGui.SetTooltip("Destildada: se dibuja encima de todo, después del zoom, la rotación y demás efectos de la escena (con su blend y sus propios efectos)");
                 if (ImGui.Button("Duplicar")) later = () => scene.Layers.Insert(k + 1, l.Clone());
                 ImGui.SameLine();
                 if (ImGui.Button("Quitar capa")) later = () => scene.Layers.RemoveAt(k);

@@ -160,7 +160,7 @@ public class MainActivity : Activity
         foreach (var name in Assets!.List("shaders") ?? [])
         {
             var dest = System.IO.Path.Combine(folder, name);
-            if (File.Exists(dest)) continue;
+            if (File.Exists(dest) && name != Visual.Core.Remote.ArrivalFile) continue; // the arrival log is the build's: always the newest
             using var src = Assets.Open("shaders/" + name);
             using var dst = File.Create(dest);
             src.CopyTo(dst);

@@ -171,6 +171,9 @@ public sealed class RemoteServer : IDisposable
                 case ("GET", "/shaderStamps"): // name -> last change (ms) of its .fs / .vs: the page re-fetches and re-draws only what changed
                     await Reply(s, 200, "application/json; charset=utf-8", Encoding.UTF8.GetBytes(Remote.ShaderStamps(ShaderFolder)));
                     break;
+                case ("GET", "/shaderArrival"): // name -> when it arrived (ms), for "newest first"
+                    await Reply(s, 200, "application/json; charset=utf-8", Encoding.UTF8.GetBytes(Remote.ShaderArrivals(ShaderFolder)));
+                    break;
                 case ("GET", "/shaderSource"):
                     try
                     {
@@ -309,7 +312,7 @@ public static class Remote
                 li?.EnsureParams(l.Params);
                 return new
                 {
-                    l.Shader, l.Off, l.Blend, l.Params, l.Effects, l.Media,
+                    l.Shader, l.Off, l.NoSceneFx, l.Blend, l.Params, l.Effects, l.Media,
                     Fx = EffectDefs.ActiveLabels(l.Effects),
                     Filter = li?.Inputs.Any(i => i.Name == Layer.Below && i.IsTexture) == true,
                     Inputs = Inputs(li),
@@ -411,6 +414,7 @@ public static class Remote
                     if (c["shader"] != null && shaders.Contains(Str(c, "shader"))) sl.Shader = Str(c, "shader");
                     if (c["blend"] != null && Enum.IsDefined((BlendMode)Int(c, "blend"))) sl.Blend = (BlendMode)Int(c, "blend");
                     if (c["off"] != null) sl.Off = c["off"]!.GetValue<bool>();
+                    if (c["sceneFx"] != null) sl.NoSceneFx = !c["sceneFx"]!.GetValue<bool>();
                 }
                 break;
             case "intensity":
@@ -479,6 +483,25 @@ public static class Remote
         if (name != Path.GetFileName(name) || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || name.StartsWith('.')
             || !(name.EndsWith(".fs", StringComparison.OrdinalIgnoreCase) || vertex && name.EndsWith(".vs", StringComparison.OrdinalIgnoreCase)))
             throw new ArgumentException($"Nombre de shader inválido: {name}");
+    }
+
+    /// <summary>Written by the build in the shader folder: "git log" of when each .fs was added ("@seconds" then the paths).
+    /// Git keeps it on any clone, unlike file dates; it also travels inside the APK.</summary>
+    public const string ArrivalFile = "llegada.txt";
+
+    /// <summary>Name -> arrival (ms): the commit that added it, else (not committed yet, or uploaded) the file's creation.</summary>
+    public static string ShaderArrivals(string? folder)
+    {
+        if (folder == null || !Directory.Exists(folder)) return "{}";
+        var added = new Dictionary<string, long>();
+        var log = Path.Combine(folder, ArrivalFile);
+        long t = 0;
+        if (File.Exists(log))
+            foreach (var line in File.ReadLines(log))
+                if (line.StartsWith('@')) long.TryParse(line.AsSpan(1), out t);
+                else if (line.Trim() is { Length: > 0 } path) added.TryAdd(Path.GetFileName(path), t * 1000); // newest first: keeps the last add
+        return JsonSerializer.Serialize(Directory.GetFiles(folder, "*.fs").ToDictionary(f => Path.GetFileName(f),
+            f => added.TryGetValue(Path.GetFileName(f), out var ms) ? ms : new DateTimeOffset(File.GetCreationTimeUtc(f)).ToUnixTimeMilliseconds()));
     }
 
     public static string ShaderStamps(string? folder)

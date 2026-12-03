@@ -43,6 +43,8 @@ public sealed class Layer : Picture
     public BlendMode Blend { get; set; }
     /// <summary>Hidden: draws nothing but keeps its settings.</summary>
     public bool Off { get; set; }
+    /// <summary>Drawn on top after the scene's effects (zoom, rotation...) instead of under them; its blend still applies.</summary>
+    public bool NoSceneFx { get; set; }
 
     public Layer Clone() => JsonSerializer.Deserialize<Layer>(JsonSerializer.Serialize(this))!;
 }
